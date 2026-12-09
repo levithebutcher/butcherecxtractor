@@ -14,9 +14,10 @@ from urllib.parse import urlparse
 import feedparser
 import httpx
 
-from app.core.timezone import parse_datetime_safe, now_local
+from app.core.timezone import parse_datetime_safe, to_utc
 from app.services.proxy import get_proxy_config
 from app.utils.retry import safe_call
+from app.utils.url import absolutize
 from config.settings import get_settings
 
 logger = logging.getLogger(__name__)
@@ -75,26 +76,25 @@ async def discover_rss(url: str) -> Optional[str]:
         ) as client:
             resp = await client.get(url)
             if resp.status_code == 200:
-                html_lower = resp.text.lower()
                 import re
-                # Look for <link ... type="application/rss+xml" href="...">
+                # Look for <link ... type="application/rss+xml" href="..."> (preserve original URL case)
                 match = re.search(
                     r'<link[^>]+type=["\']application/(?:rss|atom)\+xml["\'][^>]+href=["\']([^"\']+)["\']',
-                    html_lower,
+                    resp.text,
+                    re.IGNORECASE,
                 )
                 if not match:
                     # Try reversed attribute order (href before type)
                     match = re.search(
                         r'<link[^>]+href=["\']([^"\']+)["\'][^>]+type=["\']application/(?:rss|atom)\+xml["\']',
-                        html_lower,
+                        resp.text,
+                        re.IGNORECASE,
                     )
                 if match:
-                    feed_url = match.group(1)
-                    if feed_url.startswith("/"):
-                        parsed = urlparse(url)
-                        feed_url = f"{parsed.scheme}://{parsed.netloc}{feed_url}"
-                    logger.info("Discovered RSS feed via <link> tag: %s", feed_url)
-                    return feed_url
+                    feed_url = absolutize(url, match.group(1))
+                    if feed_url:
+                        logger.info("Discovered RSS feed via <link> tag: %s", feed_url)
+                        return feed_url
     except Exception as exc:
         logger.debug("RSS discovery HTML fetch failed: %s", exc)
 
@@ -111,6 +111,8 @@ async def discover_rss(url: str) -> Optional[str]:
                 proxy=proxy.url if proxy.enabled else None,
             ) as client:
                 resp = await client.head(candidate)
+                if resp.status_code == 405:
+                    resp = await client.get(candidate)
                 if resp.status_code == 200:
                     content_type = resp.headers.get("content-type", "").lower()
                     if "xml" in content_type or "rss" in content_type or "atom" in content_type:
@@ -257,14 +259,15 @@ async def fetch_new_items(
     if not items:
         return []
 
-    # Filter by `since` if given
+    # Filter by `since` if given (normalize both to aware UTC to avoid naive/aware TypeError)
     if since is not None:
+        since_utc = to_utc(since)
         filtered = []
         for item in items:
             if item.published_at is None:
                 # If date is missing, we can't tell — include it
                 filtered.append(item)
-            elif item.published_at >= since:
+            elif to_utc(item.published_at) >= since_utc:
                 filtered.append(item)
         items = filtered
 

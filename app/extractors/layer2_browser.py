@@ -84,15 +84,13 @@ class _NetworkSniffer:
             # Manifest files are often served as application/vnd.apple.mpegurl
             if any(
                 ct in content_type
-                for ct in (
-                    "mpegurl",
-                    "dash+xml",
-                    "video/",
-                    "application/octet-stream",
-                )
+                for ct in ("mpegurl", "dash+xml", "video/")
             ):
-                if looks_like_stream_url(response.url):
-                    self.add(response.url)
+                self.add(response.url)
+                return
+
+            if "application/octet-stream" in content_type and looks_like_stream_url(response.url):
+                self.add(response.url)
                 return
 
             if looks_like_stream_url(response.url):
@@ -121,12 +119,16 @@ async def _create_context(playwright) -> tuple[object, BrowserContext]:
         ],
     }
 
-    if proxy.enabled:
-        launch_args["proxy"] = {
-            "server": f"{proxy.scheme}://{proxy.host}:{proxy.port}",
-            "username": proxy.username or "",
-            "password": proxy.password or "",
-        }
+    if proxy.enabled and proxy.host:
+        server = f"{proxy.scheme}://{proxy.host}"
+        if proxy.port is not None:
+            server = f"{server}:{proxy.port}"
+        proxy_cfg: dict = {"server": server}
+        if proxy.username:
+            proxy_cfg["username"] = proxy.username
+            if proxy.password:
+                proxy_cfg["password"] = proxy.password
+        launch_args["proxy"] = proxy_cfg
 
     browser = await playwright.chromium.launch(**launch_args)
 

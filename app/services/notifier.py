@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
 from typing import Optional
 
@@ -32,6 +33,7 @@ async def _safe_send(
     parse_mode: str = ParseMode.HTML,
     reply_markup: Optional[InlineKeyboardMarkup] = None,
     disable_web_page_preview: bool = True,
+    _retry: int = 0,
 ) -> bool:
     """Send a text message safely, catching rate limits and network errors."""
     text = clamp_message(text, limit=4000)
@@ -45,9 +47,20 @@ async def _safe_send(
         )
         return True
     except RetryAfter as e:
-        logger.warning("Telegram rate limit hit. Sleeping for %d seconds.", e.retry_after)
-        await asyncio.sleep(e.retry_after)
-        return await _safe_send(bot, chat_id, text, parse_mode, reply_markup, disable_web_page_preview)
+        if _retry >= 3:
+            logger.error("Max Telegram RetryAfter retries reached for %d", chat_id)
+            return False
+        logger.warning("Telegram rate limit hit. Sleeping for %s seconds.", e.retry_after)
+        await asyncio.sleep(float(e.retry_after) + 0.5)
+        return await _safe_send(
+            bot,
+            chat_id,
+            text,
+            parse_mode,
+            reply_markup,
+            disable_web_page_preview,
+            _retry=_retry + 1,
+        )
     except TelegramError as e:
         # If user blocked the bot, we catch it here
         if "blocked" in str(e).lower() or "chat not found" in str(e).lower():
@@ -91,18 +104,20 @@ async def notify_new_post(
     """
     Send a notification for a newly discovered post from a monitored site.
     """
-    title = title or "New Post"
-    
+    title = html.escape(title or "New Post")
+    safe_domain = html.escape(site.domain)
+    safe_url = html.escape(post_url, quote=True)
+
     # Premium Modern UI Format
     text = (
-        f"🔔 <b>New Update from {site.domain}</b>\n\n"
+        f"🔔 <b>New Update from {safe_domain}</b>\n\n"
         f"📌 <b>{title}</b>\n\n"
-        f"🔗 <a href='{post_url}'>Click here to view</a>"
+        f"🔗 <a href='{safe_url}'>Click here to view</a>"
     )
 
     image_bytes = await _download_thumbnail(thumbnail_url)
 
-    if image_bytes:
+    if image_bytes and len(text) <= 1024:
         try:
             await bot.send_photo(
                 chat_id=user.telegram_id,
@@ -133,8 +148,8 @@ async def notify_extraction_result(
     if error_msg:
         text = (
             f"❌ <b>Extraction Failed</b>\n\n"
-            f"🔗 <code>{url}</code>\n\n"
-            f"⚠️ {error_msg}"
+            f"🔗 <code>{html.escape(url)}</code>\n\n"
+            f"⚠️ {html.escape(error_msg)}"
         )
         return await _safe_send(bot, chat_id, text)
 
@@ -143,33 +158,32 @@ async def notify_extraction_result(
         text = (
             f"✅ <b>Stream Link Found</b>\n\n"
             f"🎬 <b>Direct Link:</b>\n"
-            f"<code>{stream_url}</code>\n\n"
+            f"<code>{html.escape(stream_url)}</code>\n\n"
             f"<i>Copy the link above or click below to open.</i>"
         )
-        # Optional: add an inline keyboard with a URL button
-        # from telegram import InlineKeyboardButton
-        # keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("▶️ Open Link", url=stream_url)]])
-        # return await _safe_send(bot, chat_id, text, reply_markup=keyboard)
         return await _safe_send(bot, chat_id, text)
 
     # Case 2: Forum Multi-Links Found
     if forum_links:
         text = f"🔍 <b>Found {len(forum_links)} Links on this page:</b>\n\n"
-        
+
         for i, link in enumerate(forum_links, 1):
             link_title = link.get("text") or "Media Link"
             link_url = link["url"]
-            
+
             # Truncate the title if it's too long
             if len(link_title) > 50:
                 link_title = link_title[:47] + "..."
-                
-            text += f"{i}. <a href='{link_url}'>{link_title}</a>\n"
-            
+
+            safe_title = html.escape(link_title)
+            safe_link_url = html.escape(link_url, quote=True)
+            entry = f"{i}. <a href='{safe_link_url}'>{safe_title}</a>\n"
+
             # Stop if the message gets too long
-            if len(text) > 3800:
+            if len(text) + len(entry) > 3800:
                 text += "\n<i>(List truncated due to Telegram limits)</i>"
                 break
+            text += entry
 
         return await _safe_send(bot, chat_id, text)
 

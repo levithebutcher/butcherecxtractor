@@ -49,6 +49,14 @@ def get_engine() -> AsyncEngine:
     settings = get_settings()
     url = settings.database_url
 
+    # Resolve relative SQLite paths (e.g. sqlite+aiosqlite:///data/bot.db) against BASE_DIR
+    if url.startswith("sqlite+aiosqlite:///") and not url.startswith("sqlite+aiosqlite:////"):
+        rel_part = url[len("sqlite+aiosqlite:///"):]
+        if rel_part != ":memory:" and not (len(rel_part) >= 2 and rel_part[1] == ":"):
+            db_path = (settings.base_dir / rel_part).resolve()
+            db_path.parent.mkdir(parents=True, exist_ok=True)
+            url = f"sqlite+aiosqlite:///{db_path.as_posix()}"
+
     kwargs: dict = {
         "echo": False,
         "future": True,

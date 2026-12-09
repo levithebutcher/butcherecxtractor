@@ -94,17 +94,13 @@ async def extract(url: str) -> ExtractionResult:
     try:
         links = await layer1_5_bs4.extract(url)
         if links:
-            # bs4 often finds multiple links; just take the best one
-            best_link = links[0]
-            # Check if it's a direct stream link, or if it's an iframe we need to process
-            if looks_like_stream_url(best_link):
-                result.stream_url = best_link
+            direct_stream = next((lnk for lnk in links if looks_like_stream_url(lnk)), None)
+            if direct_stream:
+                result.stream_url = direct_stream
                 result.succeeded_layer = "layer1_5_bs4"
                 result.duration_ms = _log_time("Layer 1.5", True)
                 return result
-            else:
-                # If it's an iframe/player link, we might need to pass it to later layers
-                logger.debug("Pipeline: bs4 found non-direct link: %s", best_link)
+            logger.debug("Pipeline: bs4 found non-direct link(s): %s", links[0])
     except AntiBotBlockedError:
         logger.info("Pipeline: Layer 1.5 blocked, escalating to Layer 2")
     except Exception as exc:

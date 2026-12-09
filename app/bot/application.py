@@ -36,7 +36,7 @@ async def post_init(application: Application) -> None:
     await init_db()
     
     # 2. Start the background scheduler (5-hour intervals)
-    await start_scheduler()
+    await start_scheduler(bot=application.bot)
     
     # 3. Set bot commands menu (the blue button in Telegram)
     commands = [

@@ -75,7 +75,7 @@ async def _try_click_turnstile(page: Page) -> bool:
             if "challenges.cloudflare.com" in (frame.url or ""):
                 # The checkbox is usually inside an input/label
                 try:
-                    box = await frame.locator("input[type='checkbox']").first
+                    box = frame.locator("input[type='checkbox']").first
                     if await box.is_visible(timeout=1000):
                         await box.click(delay=random.randint(50, 150))
                         logger.debug("Turnstile checkbox clicked")
@@ -115,12 +115,16 @@ async def _create_context(playwright) -> tuple[object, BrowserContext]:
             "--disable-dev-shm-usage",
         ],
     }
-    if proxy.enabled:
-        launch_args["proxy"] = {
-            "server": f"{proxy.scheme}://{proxy.host}:{proxy.port}",
-            "username": proxy.username or "",
-            "password": proxy.password or "",
-        }
+    if proxy.enabled and proxy.host:
+        server = f"{proxy.scheme}://{proxy.host}"
+        if proxy.port is not None:
+            server = f"{server}:{proxy.port}"
+        proxy_cfg: dict = {"server": server}
+        if proxy.username:
+            proxy_cfg["username"] = proxy.username
+            if proxy.password:
+                proxy_cfg["password"] = proxy.password
+        launch_args["proxy"] = proxy_cfg
 
     browser = await playwright.chromium.launch(**launch_args)
 

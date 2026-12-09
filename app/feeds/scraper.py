@@ -14,10 +14,10 @@ from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 
-from app.core.timezone import parse_date_safe, today_local, is_today
+from app.core.timezone import parse_date_safe, today_local
 from app.services.proxy import fetch_text_requests
 from app.utils.retry import safe_call
-from app.utils.url import absolutize, get_registered_domain, normalize_url
+from app.utils.url import absolutize, normalize_url
 from config.settings import get_settings
 
 logger = logging.getLogger(__name__)
@@ -80,11 +80,11 @@ def _extract_posts_from_html(html: str, base_url: str) -> list[ScrapedPost]:
             continue
 
         # Skip same page or obvious non-post links
-        if absolute == base_url or absolute.startswith(("javascript:", "mailto:", "#")):
+        normalized = normalize_url(absolute)
+        if normalized == normalize_url(base_url) or absolute.startswith(("javascript:", "mailto:", "#")):
             continue
 
-        # Normalize to prevent duplicates
-        normalized = normalize_url(absolute)
+        # Prevent duplicates
         if normalized in seen_urls:
             continue
 

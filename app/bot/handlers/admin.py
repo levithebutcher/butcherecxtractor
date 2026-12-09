@@ -5,12 +5,11 @@
 
 from __future__ import annotations
 
+import html
 import logging
-import time
-from datetime import datetime
 
-from sqlalchemy import delete, func, select
-from telegram import Update
+from sqlalchemy import func, select
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.ext import (
     CallbackQueryHandler,
@@ -24,17 +23,16 @@ from telegram.ext import (
 from app.bot.ui.keyboards import (
     admin_panel_keyboard,
     admin_site_management_keyboard,
+    admin_sites_select_keyboard,
     cancel_keyboard,
     main_menu_keyboard,
 )
 from app.bot.ui.messages import (
     admin_required,
     admin_stats,
-    subscribe_fail,
-    subscribe_success,
 )
-from app.core.timezone import now_local
-from app.db.models import Post, SeenURL, Site, Subscription, User
+from app.core.timezone import now_local, to_utc
+from app.db.models import Post, SeenURL, Site, User
 from app.db.session import get_session, healthcheck
 from app.feeds.scheduler import add_site_job, remove_site_job
 from app.services.notifier import broadcast_message
@@ -62,14 +60,20 @@ def _check_admin(update: Update) -> bool:
 # /stats
 # ------------------------------------------------------------
 async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not update.message or not _check_admin(update):
-        if update.message:
-            await update.message.reply_text(admin_required())
+    query = update.callback_query
+    if not _check_admin(update):
+        if query:
+            await query.edit_message_text(admin_required(), parse_mode=ParseMode.HTML)
+        elif update.message:
+            await update.message.reply_text(admin_required(), parse_mode=ParseMode.HTML)
         return
 
     is_db_healthy = await healthcheck()
     if not is_db_healthy:
-        await update.message.reply_text("❌ Database is not responding.")
+        if query:
+            await query.edit_message_text("❌ Database is not responding.")
+        elif update.message:
+            await update.message.reply_text("❌ Database is not responding.")
         return
 
     # Gather stats
@@ -77,11 +81,12 @@ async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         users_count = await session.scalar(select(func.count()).select_from(User))
         sites_count = await session.scalar(select(func.count()).select_from(Site))
         seen_count = await session.scalar(select(func.count()).select_from(SeenURL))
-        
-        # Posts today
-        today = now_local().replace(hour=0, minute=0, second=0, microsecond=0)
+
+        # Posts today (in IST converted to UTC for DB comparison)
+        today_start_local = now_local().replace(hour=0, minute=0, second=0, microsecond=0)
+        today_start_utc = to_utc(today_start_local)
         posts_today = await session.scalar(
-            select(func.count()).select_from(Post).where(Post.discovered_at >= today)
+            select(func.count()).select_from(Post).where(Post.discovered_at >= today_start_utc)
         )
 
     stats = {
@@ -92,11 +97,18 @@ async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         "uptime": "Bot is running",
     }
 
-    await update.message.reply_text(
-        text=admin_stats(stats),
-        reply_markup=admin_panel_keyboard(),
-        parse_mode=ParseMode.HTML,
-    )
+    if query:
+        await query.edit_message_text(
+            text=admin_stats(stats),
+            reply_markup=admin_panel_keyboard(),
+            parse_mode=ParseMode.HTML,
+        )
+    elif update.message:
+        await update.message.reply_text(
+            text=admin_stats(stats),
+            reply_markup=admin_panel_keyboard(),
+            parse_mode=ParseMode.HTML,
+        )
 
 
 # ------------------------------------------------------------
@@ -104,6 +116,8 @@ async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 # ------------------------------------------------------------
 async def broadcast_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     if not update.message or not _check_admin(update):
+        if update.message:
+            await update.message.reply_text(admin_required(), parse_mode=ParseMode.HTML)
         return ConversationHandler.END
 
     await update.message.reply_text(
@@ -131,7 +145,7 @@ async def broadcast_send(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     sent_count = await broadcast_message(context.bot, user_ids, msg_text)
 
     await update.message.reply_text(
-        f"✅ Broadcast sent to {sent_count} users.",
+        f"✅ Broadcast sent to {sent_count}/{len(user_ids)} users.",
         reply_markup=main_menu_keyboard(),
     )
     return ConversationHandler.END
@@ -142,6 +156,8 @@ async def broadcast_send(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 # ------------------------------------------------------------
 async def addsite_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     if not update.message or not _check_admin(update):
+        if update.message:
+            await update.message.reply_text(admin_required(), parse_mode=ParseMode.HTML)
         return ConversationHandler.END
 
     await update.message.reply_text(
@@ -163,15 +179,20 @@ async def addsite_receive(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         url = validate_url(raw_url)
         domain = get_registered_domain(url)
     except Exception as e:
-        await update.message.reply_text(f"❌ Invalid URL: {e}")
+        await update.message.reply_text(
+            f"❌ Invalid URL: {html.escape(str(e))}",
+            reply_markup=cancel_keyboard(),
+            parse_mode=ParseMode.HTML,
+        )
         return WAITING_FOR_SITE_URL
 
     async with get_session() as session:
         existing = await session.scalar(select(Site).where(Site.url == url))
         if existing:
             await update.message.reply_text(
-                f"⚠️ Site {domain} is already in the database.",
+                f"⚠️ Site <b>{html.escape(domain)}</b> is already in the database.",
                 reply_markup=main_menu_keyboard(),
+                parse_mode=ParseMode.HTML,
             )
             return ConversationHandler.END
 
@@ -184,7 +205,7 @@ async def addsite_receive(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     add_site_job(new_site)
 
     await update.message.reply_text(
-        f"✅ Site <b>{domain}</b> added and scheduled for monitoring.",
+        f"✅ Site <b>{html.escape(domain)}</b> added and scheduled for monitoring.",
         reply_markup=main_menu_keyboard(),
         parse_mode=ParseMode.HTML,
     )
@@ -192,19 +213,64 @@ async def addsite_receive(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
 
 # ------------------------------------------------------------
+# /removesite
+# ------------------------------------------------------------
+async def removesite_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.message or not _check_admin(update):
+        if update.message:
+            await update.message.reply_text(admin_required(), parse_mode=ParseMode.HTML)
+        return
+
+    args = context.args or []
+    if not args:
+        async with get_session() as session:
+            result = await session.execute(select(Site).order_by(Site.id))
+            sites = result.scalars().all()
+        if not sites:
+            await update.message.reply_text("No sites currently monitored.")
+            return
+        await update.message.reply_text(
+            "🗑️ Select a site to manage or remove (or use <code>/removesite &lt;id&gt;</code>):",
+            reply_markup=admin_sites_select_keyboard([(s.id, s.domain, s.is_active) for s in sites]),
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
+    target = args[0].strip()
+    async with get_session() as session:
+        site = None
+        if target.isdigit():
+            site = await session.get(Site, int(target))
+        else:
+            result = await session.execute(select(Site).where(Site.domain == target.lower()))
+            site = result.scalars().first()
+
+        if not site:
+            await update.message.reply_text(f"❌ Site not found: {html.escape(target)}")
+            return
+
+        site_id = site.id
+        domain = site.domain
+        await session.delete(site)
+        await session.commit()
+
+    remove_site_job(site_id)
+    await update.message.reply_text(
+        f"🗑️ Site <b>{html.escape(domain)}</b> (ID {site_id}) deleted.",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+# ------------------------------------------------------------
 # /listsites & Manage
 # ------------------------------------------------------------
 async def listsites_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
-    if query:
-        await query.answer()
-        is_admin_user = is_admin(query.from_user.id, get_settings().admin_ids)
-    else:
-        is_admin_user = _check_admin(update)
-
-    if not is_admin_user:
-        if update.message:
-            await update.message.reply_text(admin_required())
+    if not _check_admin(update):
+        if query:
+            await query.edit_message_text(admin_required(), parse_mode=ParseMode.HTML)
+        elif update.message:
+            await update.message.reply_text(admin_required(), parse_mode=ParseMode.HTML)
         return
 
     async with get_session() as session:
@@ -213,26 +279,29 @@ async def listsites_command(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 
     if not sites:
         text = "No sites currently monitored."
+        reply_markup = admin_panel_keyboard()
     else:
         text = "🌐 <b>Monitored Sites</b>\n\n"
         for s in sites:
             status = "🟢 Active" if s.is_active else "🔴 Paused"
-            text += f"ID: {s.id} | {s.domain} ({status})\n"
-
-    keyboard = [
-        [__import__("telegram").InlineKeyboardButton("⚙️ Manage Sites", callback_data="admin:manage_sites")]
-    ]
+            text += f"ID: {s.id} | {html.escape(s.domain)} ({status})\n"
+        reply_markup = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("⚙️ Manage Sites", callback_data="admin:manage_sites")],
+                [InlineKeyboardButton("⬅️ Admin Panel", callback_data="admin:stats")],
+            ]
+        )
 
     if query:
         await query.edit_message_text(
             text=text,
-            reply_markup=__import__("telegram").InlineKeyboardMarkup(keyboard),
+            reply_markup=reply_markup,
             parse_mode=ParseMode.HTML,
         )
-    else:
+    elif update.message:
         await update.message.reply_text(
             text=text,
-            reply_markup=__import__("telegram").InlineKeyboardMarkup(keyboard),
+            reply_markup=reply_markup,
             parse_mode=ParseMode.HTML,
         )
 
@@ -242,7 +311,7 @@ async def listsites_command(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 # ------------------------------------------------------------
 async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
-    if not query:
+    if not query or not query.data:
         return
     await query.answer()
 
@@ -263,22 +332,68 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await listsites_command(update, context)
     elif action == "close":
         await query.edit_message_text("Closed admin panel.", reply_markup=main_menu_keyboard())
-    
-    elif action == "toggle_site":
-        site_id = int(cb.args[1])
+
+    elif action == "manage_sites":
+        async with get_session() as session:
+            result = await session.execute(select(Site).order_by(Site.id))
+            sites = result.scalars().all()
+        if not sites:
+            await query.edit_message_text("No sites currently monitored.", reply_markup=admin_panel_keyboard())
+            return
+        await query.edit_message_text(
+            "⚙️ <b>Select a Site to Manage</b>",
+            reply_markup=admin_sites_select_keyboard([(s.id, s.domain, s.is_active) for s in sites]),
+            parse_mode=ParseMode.HTML,
+        )
+
+    elif action == "select_site" and len(cb.args) > 1:
+        try:
+            site_id = int(cb.args[1])
+        except ValueError:
+            return
+        async with get_session() as session:
+            site = await session.get(Site, site_id)
+        if not site:
+            await query.edit_message_text("❌ Site not found.", reply_markup=admin_panel_keyboard())
+            return
+        status_text = "🟢 Active" if site.is_active else "🔴 Paused"
+        err_line = f"\n⚠️ Last error: <code>{html.escape(site.last_error[:120])}</code>" if site.last_error else ""
+        await query.edit_message_text(
+            f"🌐 <b>{html.escape(site.domain)}</b> (ID {site.id})\n"
+            f"URL: <code>{html.escape(site.url)}</code>\n"
+            f"Status: {status_text}\n"
+            f"Failures: {site.consecutive_failures}{err_line}",
+            reply_markup=admin_site_management_keyboard(site.id, site.is_active),
+            parse_mode=ParseMode.HTML,
+        )
+
+    elif action == "toggle_site" and len(cb.args) > 1:
+        try:
+            site_id = int(cb.args[1])
+        except ValueError:
+            return
         async with get_session() as session:
             site = await session.get(Site, site_id)
             if site:
                 site.is_active = not site.is_active
                 await session.commit()
+                await session.refresh(site)
+                if site.is_active:
+                    add_site_job(site)
+                else:
+                    remove_site_job(site.id)
                 status = "resumed" if site.is_active else "paused"
                 await query.edit_message_text(
-                    f"✅ Site {site.domain} {status}.",
-                    reply_markup=admin_site_management_keyboard(site.id, site.is_active)
+                    f"✅ Site <b>{html.escape(site.domain)}</b> {status}.",
+                    reply_markup=admin_site_management_keyboard(site.id, site.is_active),
+                    parse_mode=ParseMode.HTML,
                 )
-                
-    elif action == "del_site":
-        site_id = int(cb.args[1])
+
+    elif action == "del_site" and len(cb.args) > 1:
+        try:
+            site_id = int(cb.args[1])
+        except ValueError:
+            return
         async with get_session() as session:
             site = await session.get(Site, site_id)
             if site:
@@ -286,7 +401,11 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
                 await session.delete(site)
                 await session.commit()
                 remove_site_job(site_id)
-                await query.edit_message_text(f"🗑️ Site {domain} deleted.")
+                await query.edit_message_text(
+                    f"🗑️ Site <b>{html.escape(domain)}</b> deleted.",
+                    reply_markup=admin_panel_keyboard(),
+                    parse_mode=ParseMode.HTML,
+                )
 
 
 # ------------------------------------------------------------
@@ -309,14 +428,18 @@ def register_handlers(application) -> None:
     # Commands
     application.add_handler(CommandHandler("stats", stats_command))
     application.add_handler(CommandHandler("listsites", listsites_command))
-    
+    application.add_handler(CommandHandler("removesite", removesite_command))
+
     # /addsite Conversation
     add_site_conv = ConversationHandler(
         entry_points=[CommandHandler("addsite", addsite_start)],
         states={
             WAITING_FOR_SITE_URL: [MessageHandler(filters.TEXT & ~filters.COMMAND, addsite_receive)],
         },
-        fallbacks=[CommandHandler("cancel", cancel_admin_action)],
+        fallbacks=[
+            CommandHandler("cancel", cancel_admin_action),
+            CallbackQueryHandler(cancel_admin_action, pattern=r"^menu:cancel$"),
+        ],
     )
     application.add_handler(add_site_conv)
 
@@ -326,9 +449,12 @@ def register_handlers(application) -> None:
         states={
             WAITING_FOR_BROADCAST_MSG: [MessageHandler(filters.TEXT & ~filters.COMMAND, broadcast_send)],
         },
-        fallbacks=[CommandHandler("cancel", cancel_admin_action)],
+        fallbacks=[
+            CommandHandler("cancel", cancel_admin_action),
+            CallbackQueryHandler(cancel_admin_action, pattern=r"^menu:cancel$"),
+        ],
     )
     application.add_handler(broadcast_conv)
-    
+
     # Callbacks
     application.add_handler(CallbackQueryHandler(admin_callback, pattern=r"^admin:"))

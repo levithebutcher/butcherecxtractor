@@ -70,30 +70,32 @@ def refresh_only_keyboard() -> InlineKeyboardMarkup:
 # ------------------------------------------------------------
 # Subscription Management
 # ------------------------------------------------------------
-def subscription_list_keyboard(domains: list[str]) -> InlineKeyboardMarkup:
+def subscription_list_keyboard(sites: list[tuple[int, str]]) -> InlineKeyboardMarkup:
     """
     Keyboard for managing subscriptions.
-    Callback format: 'sub:unsub:<domain>'
+    Uses site_id in callback data to stay within Telegram's 64-byte limit
+    and unambiguously identify sites.
+    Callback format: 'sub:unsub:<site_id>'
     """
     keyboard = []
-    for domain in domains:
+    for site_id, domain in sites:
         keyboard.append([
             InlineKeyboardButton(
-                f"{Emoji.CANCEL} Unsub {domain}",
-                callback_data=CallbackData(action="sub", args=["unsub", domain]).serialize()
+                f"{Emoji.CANCEL} Unsub {domain[:40]}",
+                callback_data=CallbackData(action="sub", args=["unsub", str(site_id)]).serialize()
             )
         ])
-    
+
     keyboard.append([InlineKeyboardButton(f"{Emoji.BACK} Back", callback_data="menu:home")])
     return InlineKeyboardMarkup(keyboard)
 
 
-def unsubscribe_confirm_keyboard(domain: str) -> InlineKeyboardMarkup:
+def unsubscribe_confirm_keyboard(site_id: int) -> InlineKeyboardMarkup:
     keyboard = [
         [
             InlineKeyboardButton(
                 f"{Emoji.SUCCESS} Yes, Unsubscribe",
-                callback_data=CallbackData(action="sub", args=["confirm_unsub", domain]).serialize()
+                callback_data=CallbackData(action="sub", args=["confirm_unsub", str(site_id)]).serialize()
             )
         ],
         [
@@ -116,6 +118,21 @@ def admin_panel_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton(f"{Emoji.BACK} Close", callback_data="admin:close"),
         ]
     ]
+    return InlineKeyboardMarkup(keyboard)
+
+
+def admin_sites_select_keyboard(sites: list[tuple[int, str, bool]]) -> InlineKeyboardMarkup:
+    """List sites as buttons so admin can select one to pause/resume/delete."""
+    keyboard = []
+    for site_id, domain, is_active in sites:
+        icon = "🟢" if is_active else "🔴"
+        keyboard.append([
+            InlineKeyboardButton(
+                f"{icon} #{site_id} {domain[:40]}",
+                callback_data=CallbackData(action="admin", args=["select_site", str(site_id)]).serialize(),
+            )
+        ])
+    keyboard.append([InlineKeyboardButton(f"{Emoji.BACK} Back", callback_data="admin:listsites")])
     return InlineKeyboardMarkup(keyboard)
 
 

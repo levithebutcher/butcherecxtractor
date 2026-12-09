@@ -168,26 +168,34 @@ def user_message_for(exc: Exception) -> str:
     Best-effort mapping of any exception to a user-facing message.
     Never leaks stack traces or internal paths to end users.
     """
-    if isinstance(exc, BotError):
-        return exc.user_message
-
     if isinstance(exc, (TimeoutError, TimeoutError_)):
+        if isinstance(exc, BotError) and exc.user_message != exc.message and exc.user_message:
+            return exc.user_message
         return "Request timed out. Please try again in a moment."
 
     if isinstance(exc, ProxyError):
+        if exc.user_message != exc.message and exc.user_message:
+            return exc.user_message
         return "Network error while fetching the page. Please try again."
 
     if isinstance(exc, NoStreamFoundError):
+        if exc.user_message != exc.message and exc.user_message:
+            return exc.user_message
         return (
             "No stream link could be found on this page. "
             "The site may require login or use protected content."
         )
 
     if isinstance(exc, AntiBotBlockedError):
+        if exc.user_message != exc.message and exc.user_message:
+            return exc.user_message
         return (
             "The site is blocking automated access. "
             "Please try again later."
         )
+
+    if isinstance(exc, BotError) and exc.user_message:
+        return exc.user_message
 
     # Generic fallback — do not expose internals
     return "Something went wrong while processing this link. Please try again."

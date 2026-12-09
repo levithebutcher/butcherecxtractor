@@ -84,6 +84,38 @@ def _looks_like_direct_media(url: str) -> bool:
 # ------------------------------------------------------------
 # Core extraction
 # ------------------------------------------------------------
+def _best_format_url(formats: list[dict]) -> Optional[str]:
+    valid_formats = [f for f in formats if f and f.get("url")]
+    if not valid_formats:
+        return None
+
+    def _score(fmt: dict) -> tuple:
+        proto = (fmt.get("protocol") or "").lower()
+        ext = (fmt.get("ext") or "").lower()
+        has_video = fmt.get("vcodec") not in (None, "none")
+        has_audio = fmt.get("acodec") not in (None, "none")
+
+        if proto.startswith("m3u8") or ext == "m3u8":
+            base = 100
+        elif proto.startswith("dash") or ext == "mpd":
+            base = 90
+        elif ext == "mp4":
+            base = 80
+        else:
+            base = 50
+
+        if has_video and has_audio:
+            base += 10
+        elif has_video:
+            base += 5
+
+        height = fmt.get("height") or 0
+        return (base, height)
+
+    best = max(valid_formats, key=_score)
+    return best.get("url")
+
+
 def _extract_sync(url: str) -> Optional[str]:
     opts = _build_ydl_opts()
 
@@ -118,45 +150,25 @@ def _extract_sync(url: str) -> Optional[str]:
             direct = entry.get("url")
             if direct and _looks_like_direct_media(direct):
                 return direct
-        if entries:
-            first = entries[0] or {}
-            if first.get("url"):
-                return first["url"]
+            fmt_url = _best_format_url(entry.get("formats") or [])
+            if fmt_url:
+                return fmt_url
         return None
 
     direct_url = info.get("url")
-    if direct_url and _looks_like_direct_media(direct_url):
+    ext = (info.get("ext") or "").lower()
+    if direct_url and (
+        _looks_like_direct_media(direct_url)
+        or f".{ext}" in _VIDEO_EXTENSIONS
+    ):
         return direct_url
 
     formats = info.get("formats") or []
-    if formats:
-        def _score(fmt: dict) -> tuple:
-            proto = (fmt.get("protocol") or "").lower()
-            ext = (fmt.get("ext") or "").lower()
-            has_video = fmt.get("vcodec") not in (None, "none")
-            has_audio = fmt.get("acodec") not in (None, "none")
+    fmt_url = _best_format_url(formats)
+    if fmt_url:
+        return fmt_url
 
-            if proto.startswith("m3u8") or ext == "m3u8":
-                base = 100
-            elif proto.startswith("dash") or ext == "mpd":
-                base = 90
-            elif ext == "mp4":
-                base = 80
-            else:
-                base = 50
-
-            if has_video and has_audio:
-                base += 10
-            elif has_video:
-                base += 5
-
-            height = fmt.get("height") or 0
-            return (base, height)
-
-        best = max(formats, key=_score)
-        return best.get("url")
-
-    return info.get("webpage_url") or None
+    return None
 
 
 async def extract(url: str) -> Optional[str]:

@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import logging
-from urllib.parse import urlparse
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
@@ -33,6 +32,7 @@ from app.bot.ui.messages import (
     subscribe_fail,
     subscribe_success,
 )
+from app.core.timezone import now_local, to_utc
 from app.db.models import Site, Subscription, User
 from app.db.session import get_session
 from app.feeds.scheduler import add_site_job
@@ -46,22 +46,44 @@ WAITING_FOR_URL = 1
 
 
 # ------------------------------------------------------------
-# Helper: Get or create site
+# Helpers: Get or create site / user
 # ------------------------------------------------------------
 async def _get_or_create_site(url: str) -> Site:
     domain = get_registered_domain(url)
     async with get_session() as session:
         result = await session.execute(select(Site).where(Site.url == url))
         site = result.scalar_one_or_none()
-        
+
         if not site:
             site = Site(url=url, domain=domain, is_active=True)
             session.add(site)
-            await session.commit()
-            await session.refresh(site)
-            logger.info("Created new site: %s", domain)
-            
+            try:
+                await session.commit()
+                await session.refresh(site)
+                logger.info("Created new site: %s", domain)
+            except IntegrityError:
+                await session.rollback()
+                result = await session.execute(select(Site).where(Site.url == url))
+                site = result.scalar_one()
+
     return site
+
+
+async def _get_or_create_user(session, tg_user) -> User:
+    user_result = await session.execute(select(User).where(User.telegram_id == tg_user.id))
+    user = user_result.scalar_one_or_none()
+    if not user:
+        user = User(
+            telegram_id=tg_user.id,
+            username=tg_user.username,
+            first_name=tg_user.first_name,
+            language_code=tg_user.language_code,
+            last_seen_at=to_utc(now_local()),
+        )
+        session.add(user)
+        await session.flush()
+        logger.info("Auto-registered user on subscribe: %d", tg_user.id)
+    return user
 
 
 # ------------------------------------------------------------
@@ -71,7 +93,7 @@ async def subscribe_command(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     """/subscribe - Start the subscription flow."""
     if not update.message:
         return ConversationHandler.END
-        
+
     await update.message.reply_text(
         text=ask_for_subscribe_url(),
         reply_markup=cancel_keyboard(),
@@ -86,7 +108,7 @@ async def receive_url_for_sub(update: Update, context: ContextTypes.DEFAULT_TYPE
         return ConversationHandler.END
 
     raw_url = update.message.text.strip()
-    
+
     try:
         url = validate_url(raw_url)
     except Exception as e:
@@ -97,16 +119,14 @@ async def receive_url_for_sub(update: Update, context: ContextTypes.DEFAULT_TYPE
         )
         return WAITING_FOR_URL  # Ask again
 
-    tg_id = update.effective_user.id
-    
+    tg_user = update.effective_user
+
     try:
         site = await _get_or_create_site(url)
-        
+
         async with get_session() as session:
-            # Get user
-            user_result = await session.execute(select(User).where(User.telegram_id == tg_id))
-            user = user_result.scalar_one()
-            
+            user = await _get_or_create_user(session, tg_user)
+
             # Check if already subscribed
             sub_result = await session.execute(
                 select(Subscription).where(
@@ -126,7 +146,7 @@ async def receive_url_for_sub(update: Update, context: ContextTypes.DEFAULT_TYPE
             new_sub = Subscription(user_id=user.id, site_id=site.id)
             session.add(new_sub)
             await session.commit()
-            
+
         # Ensure scheduler job exists (in case it's a newly added site)
         add_site_job(site)
 
@@ -135,9 +155,9 @@ async def receive_url_for_sub(update: Update, context: ContextTypes.DEFAULT_TYPE
             reply_markup=main_menu_keyboard(),
             parse_mode=ParseMode.HTML,
         )
-        
+
     except Exception as e:
-        logger.error("Subscription error: %s", e)
+        logger.error("Subscription error: %s", e, exc_info=True)
         await update.message.reply_text(
             text=subscribe_fail("Failed to save subscription. Please try again later."),
             reply_markup=main_menu_keyboard(),
@@ -156,27 +176,30 @@ async def show_my_subscriptions(update: Update, context: ContextTypes.DEFAULT_TY
     if query:
         await query.answer()
         tg_id = query.from_user.id
-    else:
+    elif update.effective_user:
         tg_id = update.effective_user.id
+    else:
+        return
 
+    sites: list[tuple[int, str]] = []
     async with get_session() as session:
         user_result = await session.execute(select(User).where(User.telegram_id == tg_id))
         user = user_result.scalar_one_or_none()
-        
-        if not user:
-            return
 
-        sub_result = await session.execute(
-            select(Site.domain)
-            .join(Subscription)
-            .where(Subscription.user_id == user.id)
-        )
-        domains = list(sub_result.scalars().all())
+        if user:
+            sub_result = await session.execute(
+                select(Site.id, Site.domain)
+                .join(Subscription)
+                .where(Subscription.user_id == user.id)
+                .order_by(Site.id)
+            )
+            sites = [(row.id, row.domain) for row in sub_result.all()]
 
+    domains = [domain for _, domain in sites]
     text = my_subscriptions_list(domains)
-    
-    if domains:
-        keyboard = subscription_list_keyboard(domains)
+
+    if sites:
+        keyboard = subscription_list_keyboard(sites)
     else:
         keyboard = main_menu_keyboard()
 
@@ -186,7 +209,7 @@ async def show_my_subscriptions(update: Update, context: ContextTypes.DEFAULT_TY
             reply_markup=keyboard,
             parse_mode=ParseMode.HTML,
         )
-    else:
+    elif update.message:
         await update.message.reply_text(
             text=text,
             reply_markup=keyboard,
@@ -199,8 +222,10 @@ async def show_my_subscriptions(update: Update, context: ContextTypes.DEFAULT_TY
 # ------------------------------------------------------------
 async def sub_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle callbacks from the subscription keyboard."""
+    import html
+
     query = update.callback_query
-    if not query:
+    if not query or not query.data:
         return
     await query.answer()
 
@@ -213,28 +238,33 @@ async def sub_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         return
 
     action = cb.args[0] if cb.args else ""
-    domain = cb.args[1] if len(cb.args) > 1 else ""
+    target = cb.args[1] if len(cb.args) > 1 else ""
+    try:
+        site_id = int(target)
+    except ValueError:
+        return
 
     if action == "unsub":
-        # Ask for confirmation
+        async with get_session() as session:
+            site = await session.get(Site, site_id)
+        domain = html.escape(site.domain) if site else f"site #{site_id}"
         await query.edit_message_text(
             text=f"Are you sure you want to unsubscribe from <b>{domain}</b>?",
-            reply_markup=unsubscribe_confirm_keyboard(domain),
+            reply_markup=unsubscribe_confirm_keyboard(site_id),
             parse_mode=ParseMode.HTML,
         )
-        
+
     elif action == "confirm_unsub":
         tg_id = query.from_user.id
-        
+        domain = f"site #{site_id}"
+
         async with get_session() as session:
-            # Find user
             user_result = await session.execute(select(User).where(User.telegram_id == tg_id))
             user = user_result.scalar_one_or_none()
-            
-            # Find site
-            site_result = await session.execute(select(Site).where(Site.domain == domain))
-            site = site_result.scalar_one_or_none()
-            
+            site = await session.get(Site, site_id)
+            if site:
+                domain = html.escape(site.domain)
+
             if user and site:
                 await session.execute(
                     delete(Subscription).where(
@@ -243,7 +273,7 @@ async def sub_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
                     )
                 )
                 await session.commit()
-                
+
         await query.edit_message_text(
             text=f"✅ You have unsubscribed from <b>{domain}</b>.",
             reply_markup=main_menu_keyboard(),

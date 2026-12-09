@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import html
+
 from app.bot.ui.theme import Emoji, UI, format_bold, format_code_block, header
 
 
@@ -12,8 +14,9 @@ from app.bot.ui.theme import Emoji, UI, format_bold, format_code_block, header
 # Start / Help
 # ------------------------------------------------------------
 def start_message(first_name: str) -> str:
+    safe_name = html.escape(first_name or "User")
     return (
-        f"{Emoji.VIDEO} {format_bold(f'Welcome, {first_name}!')}\n"
+        f"{Emoji.VIDEO} {format_bold(f'Welcome, {safe_name}!')}\n"
         f"{UI.DIVIDER}\n"
         f"I am a Media Extraction Bot. Send me a link to any video or post, "
         f"and I will try to find the direct stream/download link for you.\n\n"
@@ -51,7 +54,7 @@ def processing_link(url: str) -> str:
     return (
         f"{Emoji.LOADING} <b>Extracting...</b>\n"
         f"Please wait while I scan the page.\n\n"
-        f"{Emoji.LINK} <code>{url}</code>"
+        f"{Emoji.LINK} <code>{html.escape(url)}</code>"
     )
 
 
@@ -59,7 +62,7 @@ def extraction_success_direct(stream_url: str) -> str:
     return (
         f"{Emoji.SUCCESS} {format_bold('Stream Link Found!')}\n"
         f"{UI.DIVIDER}\n"
-        f"{format_code_block(stream_url)}\n\n"
+        f"{format_code_block(html.escape(stream_url))}\n\n"
         f"<i>Tap the link to copy it, or long-press to open.</i>"
     )
 
@@ -69,19 +72,21 @@ def extraction_success_forum(links: list[dict]) -> str:
         f"{Emoji.SUCCESS} {format_bold(f'Found {len(links)} Links')}\n"
         f"{UI.DIVIDER}\n"
     )
-    
+
     for i, link in enumerate(links, 1):
         title = link.get("text") or "Media Link"
         if len(title) > 50:
             title = title[:47] + "..."
-        
-        # We use HTML links instead of keyboards as requested
-        text += f"{i}. <a href='{link['url']}'>{title}</a>\n"
-        
-        if len(text) > 3800:
+
+        safe_title = html.escape(title)
+        safe_url = html.escape(link["url"], quote=True)
+        entry = f"{i}. <a href='{safe_url}'>{safe_title}</a>\n"
+
+        if len(text) + len(entry) > 3800:
             text += "\n<i>(List truncated to fit Telegram limits)</i>"
             break
-            
+        text += entry
+
     return text
 
 
@@ -89,9 +94,9 @@ def extraction_error(url: str, error: str) -> str:
     return (
         f"{Emoji.ERROR} {format_bold('Extraction Failed')}\n"
         f"{UI.DIVIDER}\n"
-        f"{Emoji.LINK} <code>{url}</code>\n\n"
+        f"{Emoji.LINK} <code>{html.escape(url)}</code>\n\n"
         f"{Emoji.WARNING} <b>Reason:</b>\n"
-        f"{error}"
+        f"{html.escape(error)}"
     )
 
 
@@ -112,7 +117,7 @@ def subscribe_success(domain: str) -> str:
         f"{Emoji.SUCCESS} <b>Subscribed!</b>\n"
         f"{UI.DIVIDER}\n"
         f"You will now receive daily updates from:\n"
-        f"{Emoji.LINK} <b>{domain}</b>"
+        f"{Emoji.LINK} <b>{html.escape(domain)}</b>"
     )
 
 
@@ -120,17 +125,17 @@ def subscribe_fail(reason: str) -> str:
     return (
         f"{Emoji.ERROR} <b>Subscription Failed</b>\n"
         f"{UI.DIVIDER}\n"
-        f"{reason}"
+        f"{html.escape(reason)}"
     )
 
 
 def my_subscriptions_list(sites: list[str]) -> str:
     if not sites:
         return f"{Emoji.INFO} You are not subscribed to any sites."
-    
+
     text = f"{Emoji.SETTINGS} {format_bold('Your Subscriptions')}\n{UI.DIVIDER}\n"
     for i, domain in enumerate(sites, 1):
-        text += f"{i}. {domain}\n"
+        text += f"{i}. {html.escape(domain)}\n"
     return text
 
 

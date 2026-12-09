@@ -115,11 +115,17 @@ async def mark_many_seen(
                 inserted = len(new_rows)
             except IntegrityError:
                 await session.rollback()
-                # Fall back to per-row inserts
+                # Fall back to per-row inserts with fresh ORM instances
                 for row in new_rows:
                     try:
                         async with get_session() as s2:
-                            s2.add(row)
+                            s2.add(
+                                SeenURL(
+                                    url_hash=row.url_hash,
+                                    url=row.url,
+                                    site_id=row.site_id,
+                                )
+                            )
                             await s2.flush()
                             inserted += 1
                     except IntegrityError:

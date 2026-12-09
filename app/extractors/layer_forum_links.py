@@ -20,6 +20,7 @@ from app.services.proxy import fetch_text_requests
 from app.utils.url import (
     absolutize,
     get_registered_domain,
+    is_valid_url,
     link_priority_score,
     looks_like_stream_url,
     normalize_url,
@@ -116,13 +117,15 @@ def _extract_from_html(html: str, base_url: str) -> list[dict]:
 
     # 2. Look for embedded URLs inside script or code blocks (common on forums)
     script_urls = re.findall(
-        r'(?:https?:)?//[^\s"\'<>]+?\.(?:m3u8|mp4|mkv|mpd|webm|ts)(?:\?[^\s"\'<>]*)?',
+        r'(?:https?:)?//[^\s"\'<>()\\;,}\]]+?\.(?:m3u8|mp4|mkv|mpd|webm|ts)(?:\?[^\s"\'<>()\\;,}\]]*)?',
         html,
         re.IGNORECASE,
     )
     for raw_url in script_urls:
         if raw_url.startswith("//"):
             raw_url = "https:" + raw_url
+        if not is_valid_url(raw_url):
+            continue
         normalized = normalize_url(raw_url)
         if normalized not in candidates:
             candidates[normalized] = {

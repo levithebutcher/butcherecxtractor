@@ -92,7 +92,7 @@ def _extract_streams_from_html(html: str, base_url: str) -> list[str]:
     # Regex over raw HTML for embedded URLs in JS
     import re
     pattern = re.compile(
-        r'(?:https?:)?//[^\s"\'<>]+?\.(?:m3u8|mp4|mpd|mkv|webm)(?:\?[^\s"\'<>]*)?',
+        r'(?:https?:)?//[^\s"\'<>()\\;,}\]]+?\.(?:m3u8|mp4|mpd|mkv|webm)(?:\?[^\s"\'<>()\\;,}\]]*)?',
         re.IGNORECASE,
     )
     for match in pattern.finditer(html):

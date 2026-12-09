@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 # Regex to find stream URLs embedded inside <script> tags or raw HTML.
 # Looks for m3u8 / mp4 / mpd with or without quotes.
 _STREAM_URL_REGEX = re.compile(
-    r'(?:https?:)?//[^\s"\'<>]+?\.(?:m3u8|mp4|mpd|mkv|webm|ts)(?:\?[^\s"\'<>]*)?',
+    r'(?:https?:)?//[^\s"\'<>()\\;,}\]]+?\.(?:m3u8|mp4|mpd|mkv|webm|ts)(?:\?[^\s"\'<>()\\;,}\]]*)?',
     re.IGNORECASE,
 )
 
