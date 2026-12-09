@@ -1,0 +1,35 @@
+# ============================================================
+# Stream Bot — systemd Timer (Optional)
+# Location on VPS: /etc/systemd/system/stream-bot.timer
+# ============================================================
+#
+# NOTE: The bot's internal APScheduler (app/feeds/scheduler.py) already
+# handles the 5-hour interval natively while the bot is running.
+#
+# You only need this timer if you want a "safety net" to automatically
+# restart the bot if it hangs, OR if you choose to disable the internal
+# scheduler and run the check as a standalone script instead.
+# ============================================================
+
+[Unit]
+Description=Stream Bot Watchdog Timer (5-hour interval)
+Documentation=https://github.com/yourusername/stream-bot
+
+[Timer]
+# Run every 5 hours (00:00, 05:00, 10:00, 15:00, 20:00)
+OnCalendar=*:0/300
+
+# Add a random delay of 0-15 minutes to avoid detectable fixed patterns
+RandomizedDelaySec=900
+
+# If the VPS was offline during a scheduled run, trigger it immediately
+# when the system comes back online.
+Persistent=true
+
+# Time to wait before considering the timer failed
+AccuracySec=1m
+
+Unit=stream-bot.service
+
+[Install]
+WantedBy=timers.target

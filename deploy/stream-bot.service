@@ -1,0 +1,49 @@
+# ============================================================
+# Stream Bot — systemd Service Unit
+# Location on VPS: /etc/systemd/system/stream-bot.service
+# ============================================================
+
+[Unit]
+Description=Stream Bot (Telegram Media Extractor)
+Documentation=https://github.com/yourusername/stream-bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# --- User & Group ---
+# Run as the dedicated service user created during setup
+User=botuser
+Group=botuser
+
+# --- Working Directory ---
+WorkingDirectory=/opt/stream-bot
+
+# --- Environment Variables ---
+# Load credentials from the .env file (never hardcode in this file!)
+EnvironmentFile=/opt/stream-bot/.env
+
+# --- Execution ---
+# Use the Python from the virtual environment
+ExecStart=/opt/stream-bot/.venv/bin/python -m app.main
+
+# --- Restart Policy ---
+# Always restart if the bot crashes
+Restart=always
+RestartSec=5
+
+# --- Logging ---
+# Standard output and error go to the systemd journal (view with journalctl)
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=stream-bot
+
+# --- Security Hardening ---
+# Basic sandboxing to limit damage if the bot is compromised
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/stream-bot/data /opt/stream-bot/logs
+
+[Install]
+WantedBy=multi-user.target

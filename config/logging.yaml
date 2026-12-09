@@ -1,0 +1,119 @@
+
+# ============================================================
+# Stream Bot — Logging Configuration
+# Used by app/main.py via logging.config.dictConfig
+# ============================================================
+
+version: 1
+disable_existing_loggers: false
+
+# ---------- Formatters ----------
+formatters:
+  standard:
+    format: "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"
+    datefmt: "%Y-%m-%d %H:%M:%S"
+
+  detailed:
+    format: "%(asctime)s | %(levelname)-8s | %(name)s:%(lineno)d | %(funcName)s() | %(message)s"
+    datefmt: "%Y-%m-%d %H:%M:%S"
+
+  telegram:
+    format: "%(asctime)s | %(levelname)-8s | TG | %(message)s"
+    datefmt: "%Y-%m-%d %H:%M:%S"
+
+  extractor:
+    format: "%(asctime)s | %(levelname)-8s | EXTRACT | %(message)s"
+    datefmt: "%Y-%m-%d %H:%M:%S"
+
+# ---------- Handlers ----------
+handlers:
+  console:
+    class: logging.StreamHandler
+    level: DEBUG
+    formatter: standard
+    stream: ext://sys.stdout
+
+  file_app:
+    class: logging.handlers.RotatingFileHandler
+    level: INFO
+    formatter: detailed
+    filename: logs/app.log
+    maxBytes: 10485760          # 10 MB
+    backupCount: 5
+    encoding: utf8
+
+  file_error:
+    class: logging.handlers.RotatingFileHandler
+    level: ERROR
+    formatter: detailed
+    filename: logs/error.log
+    maxBytes: 10485760          # 10 MB
+    backupCount: 5
+    encoding: utf8
+
+  file_telegram:
+    class: logging.handlers.RotatingFileHandler
+    level: INFO
+    formatter: telegram
+    filename: logs/telegram.log
+    maxBytes: 5242880           # 5 MB
+    backupCount: 3
+    encoding: utf8
+
+  file_extractor:
+    class: logging.handlers.RotatingFileHandler
+    level: DEBUG
+    formatter: extractor
+    filename: logs/extractor.log
+    maxBytes: 10485760          # 10 MB
+    backupCount: 5
+    encoding: utf8
+
+# ---------- Loggers ----------
+loggers:
+  # Telegram bot library — keep it quieter
+  telegram:
+    level: WARNING
+    handlers: [file_telegram, console]
+    propagate: false
+
+  httpx:
+    level: WARNING
+    handlers: [file_app]
+    propagate: false
+
+  httpcore:
+    level: WARNING
+    handlers: [file_app]
+    propagate: false
+
+  apscheduler:
+    level: INFO
+    handlers: [file_app, console]
+    propagate: false
+
+  sqlalchemy.engine:
+    level: WARNING
+    handlers: [file_app]
+    propagate: false
+
+  # Our extractors — verbose for debugging
+  app.extractors:
+    level: DEBUG
+    handlers: [file_extractor, console]
+    propagate: false
+
+  app.feeds:
+    level: INFO
+    handlers: [file_app, console]
+    propagate: false
+
+  app.bot:
+    level: INFO
+    handlers: [file_telegram, console]
+    propagate: false
+
+# ---------- Root Logger ----------
+root:
+  level: INFO
+  handlers: [console, file_app, file_error]
