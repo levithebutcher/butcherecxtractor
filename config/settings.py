@@ -6,11 +6,12 @@
 from __future__ import annotations
 
 from functools import lru_cache
+import json
 from pathlib import Path
-from typing import Optional
+from typing import Annotated, Optional
 
 from pydantic import Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -32,7 +33,9 @@ class Settings(BaseSettings):
 
     # ---------- Telegram ----------
     bot_token: str = Field(..., description="Telegram bot token from @BotFather")
-    admin_ids: list[int] = Field(default_factory=list, description="Admin user IDs")
+    admin_ids: Annotated[list[int], NoDecode] = Field(
+        default_factory=list, description="Admin user IDs"
+    )
 
     # ---------- Database ----------
     database_url: str = Field(
@@ -89,13 +92,21 @@ class Settings(BaseSettings):
     @classmethod
     def parse_admin_ids(cls, v):
         """
-        Accept either a list or a comma-separated string from .env.
-        Example: ADMIN_IDS=123,456,789
+        Accept a list, int, JSON list string, or comma-separated string from .env.
+        Example: ADMIN_IDS=123,456,789 or ADMIN_IDS=8942914752
         """
+        if v is None:
+            return []
+        if isinstance(v, int) and not isinstance(v, bool):
+            return [v]
         if isinstance(v, str):
-            if not v.strip():
+            raw = v.strip()
+            if not raw:
                 return []
-            return [int(x.strip()) for x in v.split(",") if x.strip()]
+            if raw.startswith("["):
+                parsed = json.loads(raw)
+                return [int(x) for x in parsed]
+            return [int(x.strip()) for x in raw.split(",") if x.strip()]
         return v
 
     @field_validator("log_level")
