@@ -11,7 +11,6 @@ from urllib.parse import urlparse
 
 import httpx
 import requests
-from curl_cffi import requests as curl_requests
 
 from config.settings import get_settings
 
@@ -156,11 +155,13 @@ def build_curl_cffi_session(
     *,
     impersonate: str = "chrome",
     timeout: Optional[float] = None,
-) -> curl_requests.Session:
+):
     """
     Build a curl_cffi Session with TLS fingerprint impersonation.
     This is Layer 3's primary tool for bypassing TLS-based bot detection.
     """
+    from curl_cffi import requests as curl_requests
+
     settings = get_settings()
     session = curl_requests.Session(
         impersonate=impersonate,
