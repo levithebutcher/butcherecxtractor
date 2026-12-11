@@ -46,16 +46,19 @@ def cancel_keyboard() -> InlineKeyboardMarkup:
 # ------------------------------------------------------------
 # Action Keyboards (Post-Extraction)
 # ------------------------------------------------------------
-def extraction_result_keyboard(stream_url: str) -> InlineKeyboardMarkup:
+def extraction_result_keyboard(download_token: str) -> InlineKeyboardMarkup:
     """Keyboard shown after a direct stream is found."""
     keyboard = [
         [
-            InlineKeyboardButton(f"{Emoji.PLAY} Play / Open", url=stream_url),
+            InlineKeyboardButton(
+                f"{Emoji.DOWNLOAD} Download in Telegram",
+                callback_data=f"dl:{download_token}",
+            ),
         ],
         [
             InlineKeyboardButton(f"{Emoji.REFRESH} Scan Again", callback_data="menu:scan"),
             InlineKeyboardButton(f"{Emoji.BACK} Main Menu", callback_data="menu:home"),
-        ]
+        ],
     ]
     return InlineKeyboardMarkup(keyboard)
 

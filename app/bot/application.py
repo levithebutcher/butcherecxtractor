@@ -14,10 +14,12 @@ from telegram.ext import (
     ContextTypes,
 )
 
-from app.bot.handlers import admin, link, start, subscribe
+from app.bot.handlers import admin, download, link, start, subscribe
 from app.core.timezone import now_local
+from app.db.session import close_db, init_db
 from app.feeds.scheduler import start_scheduler, stop_scheduler
-from app.db.session import init_db, close_db
+from app.services.downloader import cleanup_old_files
+from app.services.uploader import start_uploader, stop_uploader
 from config.settings import get_settings
 
 logger = logging.getLogger(__name__)
@@ -34,8 +36,12 @@ async def post_init(application: Application) -> None:
     
     # 1. Initialize Database (create tables if missing)
     await init_db()
-    
-    # 2. Start the background scheduler (5-hour intervals)
+
+    # 2. Clean up stale temp downloads and start MTProto 2 GB uploader
+    await cleanup_old_files(max_age_hours=6)
+    await start_uploader()
+
+    # 3. Start the background scheduler (5-hour intervals)
     await start_scheduler(bot=application.bot)
     
     # 3. Set bot commands menu (the blue button in Telegram)
@@ -65,8 +71,11 @@ async def post_stop(application: Application) -> None:
     
     # 1. Stop scheduler
     await stop_scheduler()
-    
-    # 2. Close database connection
+
+    # 2. Stop MTProto uploader
+    await stop_uploader()
+
+    # 3. Close database connection
     await close_db()
     
     logger.info("Bot shutdown complete.")
@@ -86,6 +95,9 @@ def build_application() -> Application:
     app = (
         ApplicationBuilder()
         .token(settings.bot_token)
+        .connect_timeout(30)
+        .read_timeout(60)
+        .write_timeout(300)
         .post_init(post_init)
         .post_stop(post_stop)
         .concurrent_updates(True)  # Handle multiple user requests at once
@@ -105,8 +117,11 @@ def build_application() -> Application:
     
     # 3. Admin Commands
     admin.register_handlers(app)
-    
-    # 4. Link Handler (Must be last, catches raw URLs)
+
+    # 4. Download Button Callbacks
+    download.register_handlers(app)
+
+    # 5. Link Handler (Must be last, catches raw URLs)
     link.register_handlers(app)
 
     # --------------------------------------------------------

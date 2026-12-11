@@ -63,7 +63,7 @@ def extraction_success_direct(stream_url: str) -> str:
         f"{Emoji.SUCCESS} {format_bold('Stream Link Found!')}\n"
         f"{UI.DIVIDER}\n"
         f"{format_code_block(html.escape(stream_url))}\n\n"
-        f"<i>Tap the link to copy it, or long-press to open.</i>"
+        f"<i>Tap <b>Download in Telegram</b> below to fetch &amp; watch directly in chat.</i>"
     )
 
 

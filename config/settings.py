@@ -33,6 +33,8 @@ class Settings(BaseSettings):
 
     # ---------- Telegram ----------
     bot_token: str = Field(..., description="Telegram bot token from @BotFather")
+    api_id: Optional[int] = Field(default=None, description="Telegram API ID from my.telegram.org")
+    api_hash: Optional[str] = Field(default=None, description="Telegram API Hash from my.telegram.org")
     admin_ids: Annotated[list[int], NoDecode] = Field(
         default_factory=list, description="Admin user IDs"
     )
@@ -61,6 +63,13 @@ class Settings(BaseSettings):
     max_posts_per_run: int = Field(default=50, ge=1)
     crawl_depth_limit: int = Field(default=2, ge=0)
     request_timeout: int = Field(default=15, ge=1)
+
+    # ---------- Download / Upload Performance ----------
+    download_concurrency: int = Field(default=2, ge=1, le=8)
+    aria2_connections: int = Field(default=16, ge=1, le=32)
+    ytdlp_concurrent_fragments: int = Field(default=16, ge=1, le=32)
+    mtproto_upload_workers: int = Field(default=4, ge=1, le=16)
+    max_upload_size_mb: int = Field(default=1950, ge=50, le=2000)
 
     # ---------- Logging ----------
     log_level: str = Field(default="INFO")
@@ -117,6 +126,20 @@ class Settings(BaseSettings):
         if v_upper not in allowed:
             raise ValueError(f"log_level must be one of {allowed}")
         return v_upper
+
+    @field_validator("api_id", mode="before")
+    @classmethod
+    def parse_api_id(cls, v):
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        return int(v)
+
+    @field_validator("api_hash", mode="before")
+    @classmethod
+    def parse_api_hash(cls, v):
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        return str(v).strip()
 
     @field_validator("bot_token")
     @classmethod

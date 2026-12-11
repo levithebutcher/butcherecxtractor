@@ -13,9 +13,9 @@ from typing import Optional
 
 from telegram import MessageEntity, Update
 from telegram.constants import ParseMode
-from telegram.error import TelegramError
 from telegram.ext import ContextTypes, MessageHandler, filters
 
+from app.bot.handlers.download import register_download_target
 from app.bot.handlers.start import _register_or_update_user
 from app.bot.ui.keyboards import extraction_result_keyboard
 from app.bot.ui.messages import (
@@ -95,23 +95,20 @@ async def handle_url(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         if result.success:
             if result.stream_url:
                 # Direct stream link found
+                dl_token = register_download_target(
+                    context.bot_data,
+                    stream_url=result.stream_url,
+                    source_url=url,
+                )
                 text = extraction_success_direct(result.stream_url)
-                keyboard = extraction_result_keyboard(result.stream_url)
+                keyboard = extraction_result_keyboard(dl_token)
 
-                try:
-                    await loading_msg.edit_text(
-                        text=text,
-                        parse_mode=ParseMode.HTML,
-                        reply_markup=keyboard,
-                        disable_web_page_preview=True,
-                    )
-                except TelegramError:
-                    # Fallback if Telegram rejects the URL in InlineKeyboardButton
-                    await loading_msg.edit_text(
-                        text=text,
-                        parse_mode=ParseMode.HTML,
-                        disable_web_page_preview=True,
-                    )
+                await loading_msg.edit_text(
+                    text=text,
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=keyboard,
+                    disable_web_page_preview=True,
+                )
             elif result.forum_links:
                 # Forum multi-link found
                 text = extraction_success_forum(result.forum_links)

@@ -46,7 +46,7 @@ log_info "Installing core dependencies..."
 apt-get install -y -qq \
     python3 python3-pip python3-venv python3-dev \
     build-essential libssl-dev libffi-dev \
-    ffmpeg \
+    ffmpeg aria2 \
     curl wget git unzip \
     libxml2-dev libxslt1-dev \
     openssl iptables
